@@ -429,7 +429,7 @@ public static class ArabicFont
         var lines = new List<List<Item>>();
         float avail = 0;
         try { avail = t.rectTransform.rect.width - t.margin.x - t.margin.z; } catch { }
-        bool canWrap = avail > 20 && t.enableWordWrapping && !AutoWidth(t);
+        bool canWrap = avail > 110 && t.enableWordWrapping && !AutoWidth(t);
         if (!canWrap) { wrapSkipped = true; lines.Add(items); return lines; }
         if (t.GetPreferredValues(Emit(items)).x <= avail) { lines.Add(items); return lines; }
         // words
