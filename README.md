@@ -4,6 +4,18 @@
 
 ---
 
+## لقطات · Screenshots
+
+![القائمة الرئيسية · Main menu](docs/01-menu.jpg)
+![شاشة التحميل · Loading screen](docs/02-loading.jpg)
+![المستوطنة · Settlement](docs/03-settlement.jpg)
+![لوحات المستوطن · Settler panels](docs/04-panels.jpg)
+![البناء · Building](docs/05-building.jpg)
+![الموسوعة · Encyclopedia](docs/06-encyclopedia.jpg)
+![حدث غارة · Raid event](docs/07-raid.jpg)
+
+---
+
 ## العربية
 
 ترجمة عربية كاملة للعبة **Going Medieval** (حوالي 9700 سطر)، مع أداة تركيب تجعل الحروف العربية تظهر متصلة ومن اليمين إلى اليسار.

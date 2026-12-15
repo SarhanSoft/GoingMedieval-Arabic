@@ -7,7 +7,28 @@ using UnityEngine;
 
 public class ArFix : MonoBehaviour
 {
-    public TMP_Text t; public string logical; public bool pending; public bool matFixed; float lastW = -1;
+    public TMP_Text t; public string logical; public bool pending; public bool matFixed; public bool fontFixed; float lastW = -1; float winStart; int cnt;
+    static string TagNm(string full) { int e = 0; while (e < full.Length && full[e] != '=' && full[e] != ' ') e++; return full.Substring(0, e); }
+    // tags still open at position `upto` of V (full tag text without the angle brackets)
+    static List<string> OpenTags(string V, int upto)
+    {
+        var st = new List<string>();
+        int i = 0;
+        while (i < upto && i < V.Length)
+        {
+            if (V[i] == '<')
+            {
+                int j = V.IndexOf('>', i);
+                if (j < 0 || j >= V.Length) break;
+                string tag = V.Substring(i + 1, j - i - 1);
+                if (tag.StartsWith("/")) { string n = tag.Substring(1); for (int k = st.Count - 1; k >= 0; k--) if (TagNm(st[k]) == n) { st.RemoveAt(k); break; } }
+                else { string n = TagNm(tag); if (n != "br" && n != "sprite" && n != "space" && n != "quad" && n != "page" && n != "nbsp") st.Add(tag); }
+                i = j + 1;
+            }
+            else i++;
+        }
+        return st;
+    }
     void LateUpdate()
     {
         if (t == null || logical == null) return;
@@ -21,35 +42,61 @@ public class ArFix : MonoBehaviour
                 if (ti.lineCount > 1)
                 {
                     string V = t.text;
-                    var sb = new System.Text.StringBuilder();
-                    for (int i = ti.lineCount - 1; i >= 0; i--)
+                    var starts = new List<int>(); var texts = new List<string>();
+                    for (int i = 0; i < ti.lineCount; i++)
                     {
                         var li = ti.lineInfo[i];
                         int fc = li.firstCharacterIndex, lc = li.lastCharacterIndex;
                         if (fc < 0 || lc >= ti.characterCount || fc > lc) continue;
                         int st = ti.characterInfo[fc].index;
                         int en;
-                        if (i + 1 < ti.lineCount && ti.lineInfo[i + 1].firstCharacterIndex < ti.characterCount) en = ti.characterInfo[ti.lineInfo[i + 1].firstCharacterIndex].index - 1;
+                        if (i + 1 < ti.lineCount && ti.lineInfo[i + 1].firstCharacterIndex >= 0 && ti.lineInfo[i + 1].firstCharacterIndex < ti.characterCount) en = ti.characterInfo[ti.lineInfo[i + 1].firstCharacterIndex].index - 1;
                         else en = V.Length - 1;
                         if (st < 0 || en >= V.Length || en < st) continue;
                         string ls = V.Substring(st, en - st + 1).Replace("\n", "").Trim();
                         if (ls.EndsWith("<cspace=-0.05em>")) ls = ls.Substring(0, ls.Length - 16).TrimEnd();
                         if (ls.Length == 0) continue;
-                        if (sb.Length > 0) sb.Append('\n');
-                        sb.Append(ls);
+                        var open0 = OpenTags(V, st); var open1 = OpenTags(V, en + 1);
+                        var pre = new System.Text.StringBuilder(); foreach (string o in open0) pre.Append('<').Append(o).Append('>');
+                        var post = new System.Text.StringBuilder(); for (int k = open1.Count - 1; k >= 0; k--) post.Append("</").Append(TagNm(open1[k])).Append('>');
+                        starts.Add(st); texts.Add(pre.ToString() + ls + post.ToString());
                     }
-                    t.text = sb.ToString();
+                    // lines are reversed inside each paragraph only; paragraphs keep their order
+                    string[] paras = V.Split('\n');
+                    var res = new System.Text.StringBuilder();
+                    int pos = 0;
+                    for (int p = 0; p < paras.Length; p++)
+                    {
+                        int ps = pos, pe = pos + paras[p].Length; pos = pe + 1;
+                        if (p > 0) res.Append('\n');
+                        bool firstLine = true;
+                        for (int k = starts.Count - 1; k >= 0; k--)
+                            if (starts[k] >= ps && starts[k] <= pe) { if (!firstLine) res.Append('\n'); res.Append(texts[k]); firstLine = false; }
+                    }
+                    t.text = res.ToString();
                 }
             }
             catch (Exception e) { Debug.LogError("[ArabicFont] reorder: " + e); }
             return;
         }
         float w = t.rectTransform.rect.width;
-        if (Mathf.Abs(w - lastW) > 0.5f)
+        if (Mathf.Abs(w - lastW) > 1.5f)
         {
             bool first = lastW < 0;
             lastW = w;
-            if (!first || w > 20) { string l = logical; t.text = l; }
+            if (!first || w > 20)
+            {
+                // re-wrap for the new width, but never in a tight loop (that makes the text flicker)
+                float now = Time.unscaledTime;
+                if (now - winStart > 1f) { winStart = now; cnt = 0; }
+                if (cnt < 3)
+                {
+                    cnt++;
+                    string l = logical;
+                    string nr = ArabicFont.Relayout(t, l);
+                    if (nr != t.text) t.text = l;
+                }
+            }
         }
     }
 }
@@ -155,7 +202,7 @@ public static class ArabicFont
         return ar;
     }
 
-    static readonly HashSet<string> known = new HashSet<string>(("b i u s color size style link mark align alpha font material gradient indent line-height line-indent margin mspace nobr noparse rotate scale smallcaps sub sup uppercase lowercase voffset width cspace allcaps page pos sprite br nbsp space quad font-weight strike").Split(' '));
+    static readonly HashSet<string> known = new HashSet<string>(("b u s color size style link mark align alpha font material gradient indent line-height line-indent margin mspace nobr noparse rotate scale smallcaps sub sup uppercase lowercase voffset width cspace allcaps page pos sprite br nbsp space quad font-weight strike").Split(' '));
 
     static string TagName(string tag)
     {
@@ -366,6 +413,11 @@ public static class ArabicFont
         {
             var c = p.GetComponent<UnityEngine.UI.ContentSizeFitter>();
             if (c != null && c.horizontalFit != UnityEngine.UI.ContentSizeFitter.FitMode.Unconstrained) return true;
+            if (i < 2 && p.parent != null)
+            {
+                var h = p.parent.GetComponent<UnityEngine.UI.HorizontalLayoutGroup>();
+                if (h != null && h.childControlWidth) return true;
+            }
         }
         return false;
     }
@@ -410,21 +462,40 @@ public static class ArabicFont
     {
         string[] paras = s.Replace("\r\n", "\n").Split('\n');
         var sb = new StringBuilder();
+        bool anySkipped = false;
         for (int p = 0; p < paras.Length; p++)
         {
             if (p > 0) sb.Append('\n');
             if (paras[p].Length == 0) continue;
             var items = Tokenize(paras[p]);
             ShapeSafe(items);
-            foreach (var line in Wrap(t, items))
+            var wrapped = Wrap(t, items);
+            anySkipped |= wrapSkipped;
+            foreach (var line in wrapped)
             {
                 if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append('\n');
                 Order(line);
                 sb.Append(Emit(line));
             }
         }
+        wrapSkipped = anySkipped;
         return sb.ToString();
     }
+
+    static TMP_FontAsset upright;
+    static TMP_FontAsset Upright()
+    {
+        if (upright != null) return upright;
+        TMP_FontAsset any = null;
+        foreach (var f in Resources.FindObjectsOfTypeAll<TMP_FontAsset>())
+        {
+            if (f == null || f.name == "ARFont" || f.name.IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0 || f.name.IndexOf("Bold", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+            if (f.name == "DefaultFont") { upright = f; return f; }
+            if (any == null) any = f;
+        }
+        upright = any; return any;
+    }
+    public static string Relayout(TMP_Text t, string s) { return Layout(t, s); }
 
     // hook called from TMP_Text.text setter and SetText
     public static string Process(TMP_Text t, string s)
@@ -438,7 +509,18 @@ public static class ArabicFont
             var fx = t.GetComponent<ArFix>();
             if (fx == null) fx = t.gameObject.AddComponent<ArFix>();
             fx.t = t; fx.logical = s;
-            fx.pending = wrapSkipped && s.IndexOf('\n') < 0 && r.Replace("<cspace=-0.05em>", "").Replace("</cspace>", "").IndexOf('<') < 0;
+            fx.pending = wrapSkipped && s.IndexOf('\n') < 0;
+            try
+            {
+                if (!fx.fontFixed && t.font != null && (t.font.name.IndexOf("Italic", StringComparison.OrdinalIgnoreCase) >= 0 || (t.fontStyle & FontStyles.Italic) != 0))
+                {
+                    var up = Upright();
+                    if (up != null && up != t.font) { t.font = up; fx.matFixed = false; }
+                    t.fontStyle &= ~FontStyles.Italic;
+                    fx.fontFixed = true;
+                }
+            }
+            catch (Exception e1) { Debug.Log("[ArabicFont] italic: " + e1.Message); }
             t.isRightToLeftText = false;
             try
             {
@@ -460,6 +542,23 @@ public static class ArabicFont
                 }
             }
             catch { }
+            bool rotated = false;
+            try { rotated = Mathf.Abs(Mathf.DeltaAngle(0f, t.transform.eulerAngles.z)) > 5f; } catch { }
+            if (rotated)
+            {
+                // rotated labels (column headers) keep their original anchor so they stay above their column
+                switch (t.alignment)
+                {
+                    case TextAlignmentOptions.Right:
+                    case TextAlignmentOptions.TopRight:
+                    case TextAlignmentOptions.BottomRight:
+                    case TextAlignmentOptions.BaselineRight:
+                    case TextAlignmentOptions.MidlineRight:
+                    case TextAlignmentOptions.CaplineRight:
+                        t.alignment = Mirror(t.alignment); break;
+                }
+                return r;
+            }
             switch (t.alignment)
             {
                 case TextAlignmentOptions.Left:
@@ -476,7 +575,7 @@ public static class ArabicFont
                 case TextAlignmentOptions.MidlineJustified: t.alignment = TextAlignmentOptions.MidlineRight; break;
                 case TextAlignmentOptions.CaplineJustified: t.alignment = TextAlignmentOptions.CaplineRight; break;
             }
-            if (r.IndexOf('\n') >= 0 && t.lineSpacing < 25f) t.lineSpacing = 25f;
+            if ((r.IndexOf('\n') >= 0 || (t.enableWordWrapping && t.rectTransform.rect.width > 150f)) && t.lineSpacing < 25f) t.lineSpacing = 25f;
             return r;
         }
         catch (Exception e) { Debug.LogError("[ArabicFont] Process: " + e); return s; }
