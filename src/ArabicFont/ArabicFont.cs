@@ -7,7 +7,8 @@ using UnityEngine;
 
 public class ArFix : MonoBehaviour
 {
-    public TMP_Text t; public string logical; public bool pending; public bool matFixed; public bool fontFixed; float lastW = -1; float winStart; int cnt;
+    public TMP_Text t; public string logical; public bool pending; public bool matFixed; public bool fontFixed; float lastW = -1; float winStart; int cnt; public float maxAvail; public string lastSet; int wait; string waitFor;
+    void OnDisable() { maxAvail = 0; }
     static string TagNm(string full) { int e = 0; while (e < full.Length && full[e] != '=' && full[e] != ' ') e++; return full.Substring(0, e); }
     // tags still open at position `upto` of V (full tag text without the angle brackets)
     static List<string> OpenTags(string V, int upto)
@@ -32,9 +33,14 @@ public class ArFix : MonoBehaviour
     void LateUpdate()
     {
         if (t == null || logical == null) return;
+        // the game cleared or replaced the text without Arabic: never restore the old one
+        if (t.text != lastSet) { logical = null; pending = false; return; }
         if (pending)
         {
-            pending = false;
+            // let the layout settle first: a content-sized label gets its full width a few frames later
+            if (waitFor != logical) { waitFor = logical; wait = 3; }
+            if (wait > 0) { wait--; return; }
+            pending = false; waitFor = null;
             try
             {
                 t.ForceMeshUpdate();
@@ -73,7 +79,7 @@ public class ArFix : MonoBehaviour
                         for (int k = starts.Count - 1; k >= 0; k--)
                             if (starts[k] >= ps && starts[k] <= pe) { if (!firstLine) res.Append('\n'); res.Append(texts[k]); firstLine = false; }
                     }
-                    t.text = res.ToString();
+                    t.text = res.ToString(); lastSet = t.text;
                 }
             }
             catch (Exception e) { Debug.LogError("[ArabicFont] reorder: " + e); }
@@ -429,6 +435,10 @@ public static class ArabicFont
         var lines = new List<List<Item>>();
         float avail = 0;
         try { avail = t.rectTransform.rect.width - t.margin.x - t.margin.z; } catch { }
+        // never wrap narrower than the widest this label has been: our own line breaks
+        // shrink content-sized labels, which would otherwise feed back into an endless loop
+        var afx = t.GetComponent<ArFix>();
+        if (afx != null) { if (avail > afx.maxAvail) afx.maxAvail = avail; else avail = afx.maxAvail; }
         bool canWrap = avail > 110 && t.enableWordWrapping && !AutoWidth(t);
         if (!canWrap) { wrapSkipped = true; lines.Add(items); return lines; }
         if (t.GetPreferredValues(Emit(items)).x <= avail) { lines.Add(items); return lines; }
@@ -508,7 +518,7 @@ public static class ArabicFont
             string r = Layout(t, s);
             var fx = t.GetComponent<ArFix>();
             if (fx == null) fx = t.gameObject.AddComponent<ArFix>();
-            fx.t = t; fx.logical = s;
+            fx.t = t; fx.logical = s; fx.lastSet = r;
             fx.pending = wrapSkipped && s.IndexOf('\n') < 0;
             try
             {
